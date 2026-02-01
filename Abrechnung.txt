@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Verein – Abrechnung</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; }
+    body { margin: 16px; }
+    h1 { margin: 0 0 12px; }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    .card { border: 1px solid #ddd; border-radius: 10px; padding: 12px; }
+    .row { display: grid; grid-template-columns: 1fr 200px 140px; gap: 10px; align-items: end; }
+    label { display: block; font-size: 12px; color: #555; margin-bottom: 4px; }
+    input, select, button { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 8px; }
+    button { cursor: pointer; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin: 12px 0; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #eee; padding: 8px; text-align: left; vertical-align: top; }
+    th { background: #fafafa; }
+    .right { text-align: right; }
+    .muted { color: #666; font-size: 12px; }
+    .sum { font-weight: 700; }
+    .small { font-size: 12px; }
+
+    .entryline { display: flex; gap: 8px; align-items: center; margin: 2px 0; }
+    .entrytext { flex: 1; }
+    .delbtn {
+      width: auto;
+      padding: 4px 8px;
+      border-radius: 8px;
+      border: 1px solid #ccc;
+      background: #fff;
+      line-height: 1;
+      font-size: 12px;
+    }
+
+    /* Druck */
+    @media print {
+      .no-print { display: none !important; }
+      body { margin: 0; }
+      .card { border: none; padding: 0; }
+      th { background: #fff; }
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print">
+    <h1>Verein – Abrechnung</h1>
+    <div class="muted">
+      Pro Name Positionen hinzufügen (Betrag/Artikel + Multiplikator). Summen werden automatisch berechnet.
+      Daten bleiben lokal in diesem Browser (LocalStorage).
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card no-print">
+      <div class="row">
+        <div>
+          <label>Name</label>
+          <select id="nameSelect"></select>
+        </div>
+        <div>
+          <label>Artikel / Betrag</label>
+          <select id="itemSelect"></select>
+        </div>
+        <div>
+          <label>Multiplikator</label>
+          <select id="multSelect"></select>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="addBtn">➕ Hinzufügen</button>
+        <button id="printBtn">🖨️ Drucken</button>
+        <button id="resetBtn" title="Löscht alle Einträge in diesem Browser">🗑️ Alles zurücksetzen</button>
+      </div>
+
+      <div class="small muted">
+        Löschfunktion: In der Übersicht hat jede Position ein ❌.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="no-print" style="margin:0 0 8px;">Übersicht</h2>
+      <table id="summaryTable">
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>Positionen</th>
+            <th class="right">Summe</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+        <tfoot>
+          <tr>
+            <td colspan="2" class="right sum">Gesamt</td>
+            <td class="right sum" id="grandTotal">0,00 €</td>
+          </tr>
+        </tfoot>
+      </table>
+      <div class="muted no-print" style="margin-top:8px;">
+        Druckansicht: Button „Drucken“ verwenden (oder Strg+P).
+      </div>
+    </div>
+  </div>
+
+<script>
+  // ====== Konfiguration ======
+  const NAMES = [
+    "Melli",
+    "Fabi",
+    "Flo BGM",
+    "Fuchs",
+    "Janis",
+    "Joe",
+    "Eid",
+    "Lisl",
+    "Karlstätter",
+    "Kosi",
+    "Quirin",
+    "Sven",
+    "Tobi",
+    "Tom",
+    "Martin",
+    "Jakob",
+    "Lion",
+    "Guest 1",
+    "Guest 2",
+    "Guest 3"
+  ];
+
+  // Artikel (Essen/Jerky bleiben bewusst variabel, Preis wird beim Hinzufügen abgefragt)
+  const ITEMS = [
+    { label: "2,00 €", value: 2.00 },
+    { label: "2,50 €", value: 2.50 },
+    { label: "4,00 €", value: 4.00 },
+    { label: "5,00 €", value: 5.00 },
+    { label: "8,00 €", value: 8.00 },
+    { label: "10,00 €", value: 10.00 },
+    { label: "Essen (Preis eingeben)", value: 0, custom: true },
+    { label: "Jerky (Preis eingeben)", value: 0, custom: true }
+  ];
+
+  const MULTS = Array.from({length:10}, (_,i)=>i+1);
+
+  // ====== State (lokal im Browser) ======
+  const STORAGE_KEY = "verein_abrechnung_v2";
+  let entries = load() ?? [];
+  // entry: {id, name, itemLabel, unitPrice, mult, lineTotal, ts}
+
+  // ====== UI Elemente ======
+  const nameSelect = document.getElementById("nameSelect");
+  const itemSelect = document.getElementById("itemSelect");
+  const multSelect = document.getElementById("multSelect");
+  const addBtn = document.getElementById("addBtn");
+  const printBtn = document.getElementById("printBtn");
+  const resetBtn = document.getElementById("resetBtn");
+  const summaryBody = document.querySelector("#summaryTable tbody");
+  const grandTotalEl = document.getElementById("grandTotal");
+
+  // Init selects
+  NAMES.forEach(n => nameSelect.add(new Option(n, n)));
+  ITEMS.forEach((it, idx) => itemSelect.add(new Option(it.label, String(idx))));
+  MULTS.forEach(m => multSelect.add(new Option(String(m), String(m))));
+
+  nameSelect.value = NAMES[0];
+  itemSelect.value = "0";
+  multSelect.value = "1";
+
+  // ====== Events ======
+  addBtn.addEventListener("click", () => {
+    const name = nameSelect.value;
+    const itemIdx = Number(itemSelect.value);
+    const item = ITEMS[itemIdx];
+    const mult = Number(multSelect.value);
+
+    let unitPrice = item.value;
+    let itemLabel = item.label;
+
+    if (item.custom) {
+      const baseName = item.label.replace(" (Preis eingeben)","");
+      const input = prompt(`Preis für "${baseName}" in Euro (z.B. 3,50):`, "3,50");
+      if (input === null) return;
+      unitPrice = parseEuro(input);
+      if (!isFinite(unitPrice) || unitPrice < 0) {
+        alert("Ungültiger Preis.");
+        return;
+      }
+      itemLabel = `${baseName} (${formatEuro(unitPrice)})`;
+    }
+
+    const lineTotal = round2(unitPrice * mult);
+
+    entries.push({
+      id: crypto.randomUUID(),
+      name,
+      itemLabel,
+      unitPrice,
+      mult,
+      lineTotal,
+      ts: Date.now()
+    });
+
+    save(entries);
+    render();
+  });
+
+  printBtn.addEventListener("click", () => window.print());
+
+  resetBtn.addEventListener("click", () => {
+    if (!confirm("Wirklich alle Einträge löschen?")) return;
+    entries = [];
+    save(entries);
+    render();
+  });
+
+  // Delegated click for delete buttons
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-del-id]");
+    if (!btn) return;
+    const id = btn.getAttribute("data-del-id");
+    entries = entries.filter(x => x.id !== id);
+    save(entries);
+    render();
+  });
+
+  // ====== Render ======
+  function render() {
+    const byName = groupBy(entries, e => e.name);
+
+    summaryBody.innerHTML = "";
+    let grand = 0;
+
+    NAMES.forEach(name => {
+      const rows = (byName.get(name) ?? []).slice().sort((a,b)=>a.ts-b.ts);
+      const sum = round2(rows.reduce((a,r)=>a+r.lineTotal, 0));
+      grand += sum;
+
+      const itemsHtml = rows.length
+        ? rows.map((r) => `
+            <div class="entryline">
+              <div class="entrytext small">
+                ${escapeHtml(r.itemLabel)} × ${r.mult}
+                <span class="muted">(=${formatEuro(r.lineTotal)})</span>
+              </div>
+              <button class="delbtn no-print" data-del-id="${r.id}" title="Eintrag löschen">❌</button>
+            </div>
+          `).join("")
+        : `<span class="muted">—</span>`;
+
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><strong>${escapeHtml(name)}</strong></td>
+        <td>${itemsHtml}</td>
+        <td class="right sum">${formatEuro(sum)}</td>
+      `;
+      summaryBody.appendChild(tr);
+    });
+
+    grandTotalEl.textContent = formatEuro(round2(grand));
+  }
+
+  // ====== Helpers ======
+  function save(data){ localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+  function load(){
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY)); }
+    catch { return null; }
+  }
+  function groupBy(arr, keyFn){
+    const m = new Map();
+    for (const x of arr){
+      const k = keyFn(x);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(x);
+    }
+    return m;
+  }
+  function round2(n){ return Math.round((n + Number.EPSILON) * 100) / 100; }
+
+  function formatEuro(n){
+    return new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" }).format(n);
+  }
+  function parseEuro(s){
+    // akzeptiert "3,50" oder "3.50"
+    const cleaned = String(s).trim().replace(/\s/g,"").replace(/\./g, "").replace(",", ".");
+    return Number(cleaned);
+  }
+  function escapeHtml(str){
+    return String(str).replace(/[&<>"']/g, c => ({
+      "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+    }[c]));
+  }
+
+  render();
+</script>
+</body>
+</html>
